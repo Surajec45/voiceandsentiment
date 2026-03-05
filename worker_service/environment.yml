@@ -1,0 +1,11 @@
+name: voiceandsentiment-worker
+channels:
+  - conda-forge
+  - pytorch
+dependencies:
+  - python=3.12
+  - pytorch::pytorch
+  - pytorch::torchaudio
+  - librosa
+  - numpy
+  - pip

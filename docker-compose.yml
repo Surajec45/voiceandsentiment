@@ -1,0 +1,87 @@
+version: '3.8'
+
+services:
+  # Redis for job queue and caching
+  redis:
+    image: redis:7-alpine
+    container_name: voicesentiment-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes --requirepass Suraj123@#@#
+    healthcheck:
+      test: [ "CMD", "redis-cli", "-a", "Suraj123@#@#", "ping" ]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    networks:
+      - voicesentiment-network
+
+  # API Service
+  api:
+    build:
+      context: ./api_service
+      dockerfile: Dockerfile
+    container_name: voicesentiment-api
+    ports:
+      - "8000:8000"
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PASSWORD=Suraj123@#@#
+      - REDIS_PORT=6379
+      - REDIS_DB=0
+      - LOG_LEVEL=INFO
+    volumes:
+      # Mount code for development hot-reload (remove in production)
+      - ./api_service:/app
+      # Shared upload directory with workers
+      - upload_data:/app/uploads
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - voicesentiment-network
+    restart: unless-stopped
+
+  # Worker Service (can scale with --scale worker=N)
+  worker:
+    build:
+      context: ./worker_service
+      dockerfile: Dockerfile
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PASSWORD=Suraj123@#@#
+      - REDIS_PORT=6379
+      - REDIS_DB=0
+      - LOG_LEVEL=INFO
+      - WHISPER_MODEL=base
+      - DEVICE=cpu
+    volumes:
+      # Mount code for development hot-reload (remove in production)
+      - ./worker_service:/app
+      # Shared upload directory with API
+      - upload_data:/app/uploads
+      # Model cache to avoid re-downloading
+      - model_cache:/app/.cache
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - voicesentiment-network
+    restart: unless-stopped
+    # Resource limits (adjust based on your system)
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+
+networks:
+  voicesentiment-network:
+    driver: bridge
+
+volumes:
+  redis_data:
+  upload_data:
+  model_cache:
