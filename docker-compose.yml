@@ -55,8 +55,9 @@ services:
       - REDIS_PORT=6379
       - REDIS_DB=0
       - LOG_LEVEL=INFO
-      - WHISPER_MODEL=base
-      - DEVICE=cpu
+      - WHISPER_MODEL_SIZE=base
+      - WHISPER_DEVICE=cpu
+      - WHISPER_COMPUTE_TYPE=int8
     volumes:
       # Mount code for development hot-reload (remove in production)
       - ./worker_service:/app

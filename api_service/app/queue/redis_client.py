@@ -1,6 +1,7 @@
-"""Redis client and RQ queue management"""
+"""Redis client and Celery task dispatcher for the API service"""
 import redis
-from rq import Queue
+from celery import Celery
+from urllib.parse import quote
 from typing import Optional
 import json
 from datetime import datetime
@@ -8,103 +9,97 @@ from datetime import datetime
 from app.config import settings
 
 
+def _make_celery() -> Celery:
+    """Create Celery instance for dispatching tasks (broker connection only)."""
+    password_part = f":{quote(settings.redis_password, safe='')}@" if settings.redis_password else ""
+    broker_url = f"redis://{password_part}{settings.redis_host}:{settings.redis_port}/{settings.redis_db}"
+    return Celery("voicesentiment_api", broker=broker_url, backend=broker_url)
+
+
 class RedisClient:
-    """Redis connection and RQ queue manager"""
-    
+    """Redis connection and Celery task dispatcher"""
+
     def __init__(self):
-        """Initialize Redis connection and queues"""
-        self.redis_conn = redis.from_url(
-            settings.redis_url,
+        # Raw Redis connection for metadata storage
+        self.redis_conn = redis.Redis(
+            host=settings.redis_host,
+            port=settings.redis_port,
+            db=settings.redis_db,
+            password=settings.redis_password or None,
             decode_responses=True,
             socket_connect_timeout=5,
-            socket_keepalive=True
+            socket_keepalive=True,
         )
-        
-        # Create RQ queues
-        self.transcription_queue = Queue("transcription", connection=self.redis_conn)
-        self.sentiment_queue = Queue("sentiment", connection=self.redis_conn)
-    
+        # Celery app for dispatching tasks
+        self.celery = _make_celery()
+
     def check_connection(self) -> bool:
-        """Check if Redis is connected"""
+        """Check if Redis is reachable"""
         try:
             self.redis_conn.ping()
             return True
         except (redis.ConnectionError, redis.TimeoutError):
             return False
-    
+
     def get_queue_depth(self, queue_name: str) -> int:
-        """Get number of jobs in queue"""
-        queue = self.transcription_queue if queue_name == "transcription" else self.sentiment_queue
-        return len(queue)
-    
+        """Get number of pending tasks in a Celery queue"""
+        return self.redis_conn.llen(queue_name)
+
     def enqueue_transcription(self, job_id: str, file_path: str, language: Optional[str] = None) -> None:
-        """Enqueue transcription job"""
-        job = self.transcription_queue.enqueue(
-            "app.tasks.transcription_tasks.transcribe_audio",
-            job_id=job_id,
-            file_path=file_path,
-            language=language,
-            job_timeout="10m"
+        """Dispatch transcription task to Celery"""
+        self.celery.send_task(
+            "transcription.transcribe_audio",
+            kwargs={"job_id": job_id, "file_path": file_path, "language": language},
+            queue="transcription",
+            task_id=job_id,
         )
-        
-        # Store job metadata
         self._store_job_metadata(job_id, "transcription", {
             "created_at": datetime.utcnow().isoformat(),
             "status": "queued",
             "file_path": file_path,
-            "language": language
+            "language": language,
         })
-    
+
     def enqueue_sentiment(self, job_id: str, text: str) -> None:
-        """Enqueue sentiment analysis job"""
-        job = self.sentiment_queue.enqueue(
-            "app.tasks.sentiment_tasks.analyze_sentiment",
-            job_id=job_id,
-            text=text,
-            job_timeout="1m"
+        """Dispatch sentiment analysis task to Celery"""
+        self.celery.send_task(
+            "sentiment.analyze_sentiment",
+            kwargs={"job_id": job_id, "text": text},
+            queue="sentiment",
+            task_id=job_id,
         )
-        
-        # Store job metadata
         self._store_job_metadata(job_id, "sentiment", {
             "created_at": datetime.utcnow().isoformat(),
             "status": "queued",
-            "text_length": len(text)
+            "text_length": len(text),
         })
-    
+
     def _store_job_metadata(self, job_id: str, job_type: str, metadata: dict) -> None:
         """Store job metadata in Redis"""
         key = f"job:{job_id}:metadata"
         metadata["job_type"] = job_type
-        self.redis_conn.setex(
-            key,
-            settings.result_ttl,
-            json.dumps(metadata)
-        )
-    
+        self.redis_conn.setex(key, settings.result_ttl, json.dumps(metadata))
+
     def get_job_status(self, job_id: str) -> Optional[dict]:
-        """Get job status and metadata"""
+        """Get job status and result from Redis"""
         metadata_key = f"job:{job_id}:metadata"
         result_key = f"job:{job_id}:result"
-        
-        # Get metadata
+
         metadata_str = self.redis_conn.get(metadata_key)
         if not metadata_str:
             return None
-        
+
         metadata = json.loads(metadata_str)
-        
-        # Check for result
+
         result_str = self.redis_conn.get(result_key)
         if result_str:
-            result = json.loads(result_str)
-            metadata.update(result)
-        
+            metadata.update(json.loads(result_str))
+
         return metadata
-    
+
     def check_admission_control(self, queue_name: str) -> bool:
-        """Check if we should accept new jobs (admission control)"""
-        queue_depth = self.get_queue_depth(queue_name)
-        return queue_depth < settings.max_queue_size
+        """Check if we should accept new jobs"""
+        return self.get_queue_depth(queue_name) < settings.max_queue_size
 
 
 # Global Redis client instance

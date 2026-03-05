@@ -1,7 +1,6 @@
 """Worker Service Configuration"""
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-
 class Settings(BaseSettings):
     """Worker service settings loaded from environment variables"""
     
@@ -62,9 +61,11 @@ class Settings(BaseSettings):
     
     @property
     def redis_url(self) -> str:
-        """Construct Redis URL"""
+        """Construct Redis URL with properly encoded password"""
+        from urllib.parse import quote
         if self.redis_password:
-            return f"redis://:{self.redis_password}@{self.redis_host}:{self.redis_port}/{self.redis_db}"
+            encoded_password = quote(self.redis_password, safe='')
+            return f"redis://:{encoded_password}@{self.redis_host}:{self.redis_port}/{self.redis_db}"
         return f"redis://{self.redis_host}:{self.redis_port}/{self.redis_db}"
 
 
