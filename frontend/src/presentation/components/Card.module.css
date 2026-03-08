@@ -1,0 +1,40 @@
+.card {
+    background-color: var(--surface, #ffffff);
+    border-radius: 0.75rem;
+    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
+    border: 1px solid var(--border, #e5e7eb);
+    overflow: hidden;
+    transition: box-shadow 0.2s;
+}
+
+.card:hover {
+    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+}
+
+.noPadding {
+    padding: 0 !important;
+}
+
+.cardHeader {
+    padding: 1.25rem 1.5rem;
+    border-bottom: 1px solid var(--border, #e5e7eb);
+    font-weight: 600;
+    color: var(--text-primary, #111827);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.cardContent {
+    padding: 1.5rem;
+    color: var(--text-secondary, #4b5563);
+}
+
+.cardFooter {
+    padding: 1rem 1.5rem;
+    background-color: var(--surface-alt, #f9fafb);
+    border-top: 1px solid var(--border, #e5e7eb);
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.75rem;
+}

@@ -7,11 +7,16 @@ class Settings(BaseSettings):
     
     model_config = SettingsConfigDict(env_file=".env", case_sensitive=False)
     
-    # Redis Configuration
-    redis_host: str = "localhost"
-    redis_port: int = 6379
-    redis_db: int = 0
-    redis_password: str = ""
+    # JWT Authentication
+    jwt_secret_key: str = "change-this-secret-key-in-production"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 60
+
+    # Database
+    database_url: str = "postgresql://voiceuser:voicepass@localhost:5432/voicesentiment"
+
+    # Kafka
+    kafka_bootstrap_servers: str = "kafka:9092"
     
     # API Configuration
     api_host: str = "0.0.0.0"

@@ -32,5 +32,5 @@ RUN mkdir -p /app/.cache
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
     CMD python -c "import torch; import faster_whisper; import transformers" || exit 1
 
-# Run Celery worker via worker.py (loads models at startup, then starts Celery)
+# Run Kafka consumer worker
 CMD ["python", "worker.py"]

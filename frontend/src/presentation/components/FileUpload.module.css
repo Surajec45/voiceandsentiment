@@ -1,0 +1,117 @@
+.container {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    width: 100%;
+}
+
+.label {
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--text-primary, #111827);
+}
+
+.dropZone {
+    position: relative;
+    width: 100%;
+    min-height: 150px;
+    border: 2px dashed var(--border, #d1d5db);
+    border-radius: 0.75rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2rem;
+    background-color: var(--surface-alt, #fafafa);
+    transition: all 0.2s ease;
+    cursor: pointer;
+}
+
+.dropZone:hover,
+.active {
+    border-color: var(--primary, #3b82f6);
+    background-color: rgba(59, 130, 246, 0.05);
+}
+
+.hasFile {
+    border-style: solid;
+    border-color: var(--success, #10b981);
+    background-color: rgba(16, 185, 129, 0.05);
+}
+
+.hiddenInput {
+    display: none;
+}
+
+.placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    color: var(--text-secondary, #4b5563);
+    gap: 0.5rem;
+}
+
+.uploadIcon {
+    color: var(--text-muted, #9ca3af);
+    margin-bottom: 0.5rem;
+}
+
+.active .uploadIcon {
+    color: var(--primary, #3b82f6);
+}
+
+.hint {
+    font-size: 0.75rem;
+    color: var(--text-muted, #9ca3af);
+    margin-top: 0.25rem;
+}
+
+.fileInfo {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    width: 100%;
+}
+
+.icon {
+    color: var(--success, #10b981);
+}
+
+.details {
+    flex: 1;
+    overflow: hidden;
+}
+
+.fileName {
+    font-weight: 500;
+    color: var(--text-primary, #111827);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin: 0;
+}
+
+.fileSize {
+    font-size: 0.75rem;
+    color: var(--text-secondary, #4b5563);
+    margin: 0;
+    margin-top: 0.25rem;
+}
+
+.clearBtn {
+    background: transparent;
+    border: none;
+    color: var(--text-muted, #9ca3af);
+    cursor: pointer;
+    padding: 0.25rem;
+    border-radius: 0.25rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s;
+}
+
+.clearBtn:hover {
+    color: var(--error, #ef4444);
+    background-color: rgba(239, 68, 68, 0.1);
+}

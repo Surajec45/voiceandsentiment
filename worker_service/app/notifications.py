@@ -1,55 +1,42 @@
-"""Notification via webhook to API service"""
+"""Worker notification helpers — POST webhooks to API service for job status updates"""
 import requests
-import json
-from datetime import datetime
-
 from app.config import settings
 
 
-def publish_job_completion(job_id: str, status: str, result_data: dict = None, error: str = None):
-    """
-    Post job completion via webhook to API service.
-    
-    The API service will store the result and notify all connected SSE clients.
-    
-    Args:
-        job_id: Unique job identifier
-        status: Job status ("completed" or "failed")
-        result_data: Optional result data dict
-        error: Optional error message
-    """
+def _post_callback(job_id: str, payload: dict) -> None:
+    """POST to API callback endpoint."""
+    api_url = settings.api_webhook_url or "http://api_service:8000/api/v1/jobs"
+    url = f"{api_url}/{job_id}/callback"
     try:
-        # Build notification payload
-        notification = {
-            "status": status,
-            "timestamp": datetime.utcnow().isoformat()
-        }
-        
-        if result_data:
-            notification["result"] = result_data
-        
-        if error:
-            notification["error"] = error
-        
-        # Construct webhook URL
-        api_url = settings.api_webhook_url or "http://api_service:8000/api/v1/jobs"
-        webhook_url = f"{api_url}/{job_id}/callback"
-        
-        # Send webhook to API
-        response = requests.post(
-            webhook_url,
-            json=notification,
-            timeout=5
-        )
-        
-        if response.status_code == 200:
-            print(f"[WEBHOOK] Successfully posted {status} for job {job_id}")
-        else:
-            print(f"[WEBHOOK ERROR] Failed to post {status} for job {job_id}: {response.status_code}")
-    
+        r = requests.post(url, json=payload, timeout=5)
+        if r.status_code != 200:
+            print(f"[WEBHOOK] {job_id} → {r.status_code}: {r.text[:200]}")
     except requests.exceptions.Timeout:
-        print(f"[WEBHOOK ERROR] Timeout posting completion for job {job_id}")
+        print(f"[WEBHOOK TIMEOUT] {job_id}")
     except requests.exceptions.ConnectionError:
-        print(f"[WEBHOOK ERROR] Connection error posting completion for job {job_id}")
+        print(f"[WEBHOOK CONN ERROR] {job_id}")
     except Exception as e:
-        print(f"[WEBHOOK ERROR] Failed to post completion for job {job_id}: {e}")
+        print(f"[WEBHOOK ERROR] {job_id}: {e}")
+
+
+def publish_job_update(job_id: str, status: str) -> None:
+    """Notify API that a job changed status (e.g., processing started)."""
+    _post_callback(job_id, {"status": status})
+
+
+def publish_job_completion(
+    job_id: str,
+    status: str,
+    result_data: dict = None,
+    error: str = None,
+    processing_time_ms: float = None,
+) -> None:
+    """Notify API that a job completed or failed with its result."""
+    payload = {"status": status}
+    if result_data:
+        payload["result"] = result_data
+    if error:
+        payload["error"] = error
+    if processing_time_ms is not None:
+        payload["processing_time_ms"] = processing_time_ms
+    _post_callback(job_id, payload)

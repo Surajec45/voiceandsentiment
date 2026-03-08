@@ -1,5 +1,4 @@
-redis==5.0.1
-celery[redis]==5.3.6
+kafka-python==2.0.2
 faster-whisper==1.1.0
 torch==2.4.0
 torchaudio==2.4.0

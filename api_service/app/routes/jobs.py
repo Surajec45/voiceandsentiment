@@ -1,137 +1,217 @@
-"""Job submission and status endpoints"""
-from fastapi import APIRouter, UploadFile, File, HTTPException, Form
+"""Job submission and status endpoints — Kafka for dispatch, PostgreSQL for storage"""
+from fastapi import APIRouter, UploadFile, File, HTTPException, Form, Depends
 from typing import Optional
 import uuid
 import os
 from pathlib import Path
+from datetime import datetime, timezone
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 
-from app.models.schemas import (
-    JobResponse,
-    SentimentRequest,
-    TranscriptionJobResult,
-    SentimentJobResult
-)
-from app.queue.redis_client import redis_client
+from app.db.models import Job, JobType, JobStatus, User
+from app.db.session import get_db
+from app.kafka.producer import publish_job
 from app.config import settings
+from app.auth.dependencies import get_current_user
 
 router = APIRouter(prefix="/api/v1", tags=["jobs"])
 
-# Ensure uploads directory exists
 UPLOAD_DIR = Path("uploads")
 UPLOAD_DIR.mkdir(exist_ok=True)
 
 
-@router.post("/transcribe", response_model=JobResponse)
+async def _get_user(username: str, db: AsyncSession) -> User:
+    result = await db.execute(select(User).where(User.username == username))
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=401, detail="User not found")
+    return user
+
+
+@router.post("/transcribe", status_code=202)
 async def submit_transcription_job(
-    audio_file: UploadFile = File(..., description="Audio file to transcribe"),
-    language: Optional[str] = Form(None, description="ISO language code (e.g., 'en', 'es')")
-) -> JobResponse:
-    """
-    Submit an audio file for transcription.
-    
-    Returns a job_id that can be used to poll for results.
-    """
-    # Validate file extension
+    audio_file: UploadFile = File(...),
+    language: Optional[str] = Form(None),
+    current_user: str = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Submit an audio file for transcription."""
     file_ext = audio_file.filename.split(".")[-1].lower()
     if file_ext not in settings.allowed_extensions:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid file type. Allowed: {', '.join(settings.allowed_extensions)}"
-        )
-    
-    # Check admission control
-    if not redis_client.check_admission_control("transcription"):
-        raise HTTPException(
-            status_code=503,
-            detail="System overloaded. Please retry later.",
-            headers={"Retry-After": "60"}
-        )
-    
-    #Generate job ID
+        raise HTTPException(status_code=400, detail=f"Invalid file type. Allowed: {', '.join(settings.allowed_extensions)}")
+
     job_id = str(uuid.uuid4())
-    
-    # Save uploaded file
     file_path = UPLOAD_DIR / f"{job_id}.{file_ext}"
-    
+
     try:
         contents = await audio_file.read()
-        
-        # Check file size
         if len(contents) > settings.max_file_size_bytes:
-            raise HTTPException(
-                status_code=413,
-                detail=f"File too large. Max size: {settings.max_file_size_mb}MB"
-            )
-        
+            raise HTTPException(status_code=413, detail=f"File too large. Max: {settings.max_file_size_mb}MB")
         with open(file_path, "wb") as f:
             f.write(contents)
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to save file: {str(e)}")
-    
-    # Enqueue job
+        raise HTTPException(status_code=500, detail=f"Failed to save file: {e}")
+
+    user = await _get_user(current_user, db)
+
+    # Create Job row in PostgreSQL
+    job = Job(
+        id=uuid.UUID(job_id),
+        user_id=user.id,
+        job_type=JobType.transcription,
+        status=JobStatus.queued,
+        language=language,
+        file_path=str(file_path),
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(job)
+    await db.flush()
+
+    # Publish to Kafka voice.jobs topic
     try:
-        redis_client.enqueue_transcription(job_id, str(file_path), language)
+        await publish_job(job_id, "transcription", {"file_path": str(file_path), "language": language})
     except Exception as e:
-        # Cleanup file if enqueue fails
         if file_path.exists():
             os.remove(file_path)
-        raise HTTPException(status_code=500, detail=f"Failed to enqueue job: {str(e)}")
-    
-    return JobResponse(
-        job_id=job_id,
-        status="queued",
-        message="Transcription job queued successfully"
-    )
+        raise HTTPException(status_code=500, detail=f"Failed to queue job: {e}")
+
+    return {"job_id": job_id, "status": "queued", "message": "Transcription job queued successfully"}
 
 
-@router.post("/analyze-sentiment", response_model=JobResponse)
-async def submit_sentiment_job(request: SentimentRequest) -> JobResponse:
-    """
-    Submit text for sentiment analysis.
-    
-    Returns a job_id that can be used to poll for results.
-    """
-    # Check admission control
-    if not redis_client.check_admission_control("sentiment"):
-        raise HTTPException(
-            status_code=503,
-            detail="System overloaded. Please retry later.",
-            headers={"Retry-After": "30"}
-        )
-    
-    # Generate job ID
+@router.post("/process-audio", status_code=202)
+async def submit_audio_processing_job(
+    audio_file: UploadFile = File(...),
+    language: Optional[str] = Form(None),
+    tasks: str = Form("transcribe"),
+    current_user: str = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Submit an audio file for processing (transcription and/or sentiment)."""
+    file_ext = audio_file.filename.split(".")[-1].lower()
+    if file_ext not in settings.allowed_extensions:
+        raise HTTPException(status_code=400, detail=f"Invalid file type. Allowed: {', '.join(settings.allowed_extensions)}")
+
     job_id = str(uuid.uuid4())
-    
-    # Enqueue job
+    file_path = UPLOAD_DIR / f"{job_id}.{file_ext}"
+
     try:
-        redis_client.enqueue_sentiment(job_id, request.text)
+        contents = await audio_file.read()
+        if len(contents) > settings.max_file_size_bytes:
+            raise HTTPException(status_code=413, detail=f"File too large. Max: {settings.max_file_size_mb}MB")
+        with open(file_path, "wb") as f:
+            f.write(contents)
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to enqueue job: {str(e)}")
-    
-    return JobResponse(
-        job_id=job_id,
-        status="queued",
-        message="Sentiment analysis job queued successfully"
+        raise HTTPException(status_code=500, detail=f"Failed to save file: {e}")
+
+    user = await _get_user(current_user, db)
+
+    job = Job(
+        id=uuid.UUID(job_id),
+        user_id=user.id,
+        job_type=JobType.audio_processing,
+        status=JobStatus.queued,
+        language=language,
+        file_path=str(file_path),
+        created_at=datetime.now(timezone.utc),
     )
+    db.add(job)
+    await db.flush()
+
+    # Publish to Kafka voice.jobs topic
+    try:
+        task_list = [t.strip().lower() for t in tasks.split(",")]
+        await publish_job(job_id, "audio_processing", {
+            "file_path": str(file_path),
+            "language": language,
+            "tasks": task_list
+        })
+    except Exception as e:
+        if file_path.exists():
+            os.remove(file_path)
+        raise HTTPException(status_code=500, detail=f"Failed to queue job: {e}")
+
+    return {"job_id": job_id, "status": "queued", "message": "Audio processing job queued successfully"}
 
 
-@router.get("/jobs/{job_id}", response_model=TranscriptionJobResult | SentimentJobResult)
-async def get_job_result(job_id: str):
-    """
-    Get job status and result.
-    
-    Poll this endpoint to check job progress and retrieve results.
-    """
-    job_data = redis_client.get_job_status(job_id)
-    
-    if not job_data:
+@router.post("/analyze-sentiment", status_code=202)
+async def submit_sentiment_job(
+    request: dict,
+    current_user: str = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Submit text for sentiment analysis."""
+    text = request.get("text", "")
+    if not text:
+        raise HTTPException(status_code=400, detail="'text' field is required")
+
+    job_id = str(uuid.uuid4())
+    user = await _get_user(current_user, db)
+
+    job = Job(
+        id=uuid.UUID(job_id),
+        user_id=user.id,
+        job_type=JobType.sentiment,
+        status=JobStatus.queued,
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(job)
+    await db.flush()
+
+    # Publish to Kafka voice.jobs topic
+    try:
+        await publish_job(job_id, "sentiment", {"text": text})
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to queue job: {e}")
+
+    return {"job_id": job_id, "status": "queued", "message": "Sentiment analysis job queued successfully"}
+
+
+@router.get("/jobs/{job_id}")
+async def get_job_result(
+    job_id: str,
+    current_user: str = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Get job status and result from PostgreSQL."""
+    result = await db.execute(select(Job).where(Job.id == uuid.UUID(job_id)))
+    job = result.scalar_one_or_none()
+    if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    
-    job_type = job_data.get("job_type")
-    
-    if job_type == "transcription":
-        return TranscriptionJobResult(**job_data)
-    elif job_type == "sentiment":
-        return SentimentJobResult(**job_data)
-    else:
-        raise HTTPException(status_code=500, detail="Unknown job type")
+    return {
+        "job_id": str(job.id),
+        "job_type": job.job_type,
+        "status": job.status,
+        "result": job.result,
+        "error": job.error,
+        "language": job.language,
+        "processing_time_ms": job.processing_time_ms,
+        "created_at": job.created_at.isoformat() if job.created_at else None,
+        "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+    }
+
+
+@router.get("/jobs")
+async def list_my_jobs(
+    current_user: str = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """List all jobs for the current user."""
+    user = await _get_user(current_user, db)
+    result = await db.execute(
+        select(Job).where(Job.user_id == user.id).order_by(Job.created_at.desc()).limit(50)
+    )
+    jobs = result.scalars().all()
+    return [
+        {
+            "job_id": str(j.id),
+            "job_type": j.job_type,
+            "status": j.status,
+            "created_at": j.created_at.isoformat() if j.created_at else None,
+            "completed_at": j.completed_at.isoformat() if j.completed_at else None,
+        }
+        for j in jobs
+    ]

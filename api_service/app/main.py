@@ -1,31 +1,47 @@
 """FastAPI application entry point"""
+import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 
+# Suppress noisy library logs
+logging.getLogger("aiokafka").setLevel(logging.WARNING)
+logging.getLogger("aiokafka.consumer").setLevel(logging.WARNING)
+logging.getLogger("aiokafka.producer").setLevel(logging.WARNING)
+logging.getLogger("kafka").setLevel(logging.WARNING)
+
 from app.config import settings
-from app.routes import jobs, health, notifications
-from app.queue.redis_client import redis_client
+from app.routes import jobs, health, notifications, auth
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan context manager"""
-    # Startup
     print("Starting API service...")
-    print(f"Redis URL: {settings.redis_url}")
-    
-    # Check Redis connection
-    if redis_client.check_connection():
-        print("✓ Redis connected")
-    else:
-        print("✗ Redis connection failed")
-    
+
+    # Check PostgreSQL connection
+    try:
+        from app.db.session import engine
+        import sqlalchemy
+        async with engine.connect() as conn:
+            await conn.execute(sqlalchemy.text("SELECT 1"))
+        print("✓ PostgreSQL connected")
+    except Exception as e:
+        print(f"✗ PostgreSQL connection failed: {e}")
+
+    # Start Kafka producer
+    from app.kafka.producer import start_producer, stop_producer
+    try:
+        await start_producer()
+        print("✓ Kafka producer started")
+    except Exception as e:
+        print(f"✗ Kafka producer failed: {e}")
+
     yield
-    
+
     # Shutdown
     print("Shutting down API service...")
-    redis_client.redis_conn.close()
+    await stop_producer()
 
 
 # Create FastAPI app
@@ -47,6 +63,7 @@ app.add_middleware(
 )
 
 # Register routers
+app.include_router(auth.router)
 app.include_router(health.router)
 app.include_router(jobs.router)
 app.include_router(notifications.router)

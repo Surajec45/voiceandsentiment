@@ -9,11 +9,9 @@ class Settings(BaseSettings):
     # API Service Configuration
     api_webhook_url: str = "http://api_service:8000/api/v1/jobs"
     
-    # Redis Configuration
-    redis_host: str = "localhost"
-    redis_port: int = 6379
-    redis_db: int = 0
-    redis_password: str = ""
+
+    # Kafka Configuration
+    kafka_bootstrap_servers: str = "kafka:9092"
     
     # Job Configuration
     result_ttl: int = 86400  # 24 hours

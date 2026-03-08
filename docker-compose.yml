@@ -1,20 +1,54 @@
 version: '3.8'
 
 services:
-  # Redis for job queue and caching
-  redis:
-    image: redis:7-alpine
-    container_name: voicesentiment-redis
+  # PostgreSQL for user accounts and job results
+  postgres:
+    image: postgres:16-alpine
+    container_name: voicesentiment-postgres
+    environment:
+      - POSTGRES_USER=voiceuser
+      - POSTGRES_PASSWORD=voicepass
+      - POSTGRES_DB=voicesentiment
     ports:
-      - "6379:6379"
+      - "5432:5432"
     volumes:
-      - redis_data:/data
-    command: redis-server --appendonly yes --requirepass Suraj123@#@#
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: [ "CMD", "redis-cli", "-a", "Suraj123@#@#", "ping" ]
+      test: [ "CMD-SHELL", "pg_isready -U voiceuser -d voicesentiment" ]
       interval: 10s
-      timeout: 3s
-      retries: 3
+      timeout: 5s
+      retries: 5
+    networks:
+      - voicesentiment-network
+
+  # Kafka (KRaft mode — no Zookeeper needed)
+  kafka:
+    image: apache/kafka:3.7.0
+    container_name: voicesentiment-kafka
+    ports:
+      - "9092:9092"
+    environment:
+      - KAFKA_NODE_ID=1
+      - KAFKA_PROCESS_ROLES=broker,controller
+      - KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093
+      - KAFKA_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093
+      - KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092
+      - KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      - KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER
+      - KAFKA_AUTO_CREATE_TOPICS_ENABLE=true
+      - KAFKA_NUM_PARTITIONS=3
+      - CLUSTER_ID=MkU3OEVBNTcwNTJENDM2Qk
+      - KAFKA_LOG4J_ROOT_LOGLEVEL=ERROR
+      - KAFKA_TOOLS_LOG4J_LOGLEVEL=ERROR
+      - KAFKA_LOG4J_LOGGERS=kafka=ERROR,kafka.controller=ERROR,kafka.log.LogCleaner=ERROR,state.change.logger=ERROR,kafka.producer.async.DefaultEventHandler=ERROR,kafka.server.DefaultAutoTopicCreationManager=ERROR
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: [ "CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --list --bootstrap-server localhost:9092 || exit 1" ]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
     networks:
       - voicesentiment-network
 
@@ -27,18 +61,17 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - REDIS_HOST=redis
-      - REDIS_PASSWORD=Suraj123@#@#
-      - REDIS_PORT=6379
-      - REDIS_DB=0
       - LOG_LEVEL=INFO
+      - JWT_SECRET_KEY=change-this-in-production-use-a-long-random-string
+      - DATABASE_URL=postgresql://voiceuser:voicepass@postgres:5432/voicesentiment
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
     volumes:
-      # Mount code for development hot-reload (remove in production)
       - ./api_service:/app
-      # Shared upload directory with workers
       - upload_data:/app/uploads
     depends_on:
-      redis:
+      postgres:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     networks:
       - voicesentiment-network
@@ -50,39 +83,48 @@ services:
       context: ./worker_service
       dockerfile: Dockerfile
     environment:
-      - REDIS_HOST=redis
-      - REDIS_PASSWORD=Suraj123@#@#
-      - REDIS_PORT=6379
-      - REDIS_DB=0
       - LOG_LEVEL=INFO
       - WHISPER_MODEL_SIZE=base
       - WHISPER_DEVICE=cpu
       - WHISPER_COMPUTE_TYPE=int8
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - API_WEBHOOK_URL=http://api:8000/api/v1/jobs
     volumes:
-      # Mount code for development hot-reload (remove in production)
       - ./worker_service:/app
-      # Shared upload directory with API
       - upload_data:/app/uploads
-      # Model cache to avoid re-downloading
       - model_cache:/app/.cache
     depends_on:
-      redis:
+      kafka:
         condition: service_healthy
     networks:
       - voicesentiment-network
     restart: unless-stopped
-    # Resource limits (adjust based on your system)
     deploy:
       resources:
         limits:
           cpus: '2'
           memory: 4G
 
+  # Frontend Service
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: voicesentiment-frontend
+    ports:
+      - "5173:5173"
+    depends_on:
+      - api
+    networks:
+      - voicesentiment-network
+    restart: unless-stopped
+
 networks:
   voicesentiment-network:
     driver: bridge
 
 volumes:
-  redis_data:
   upload_data:
   model_cache:
+  postgres_data:
+  kafka_data:
