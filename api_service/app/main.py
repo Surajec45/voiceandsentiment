@@ -4,14 +4,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 
-# Suppress noisy library logs
-logging.getLogger("aiokafka").setLevel(logging.WARNING)
-logging.getLogger("aiokafka.consumer").setLevel(logging.WARNING)
-logging.getLogger("aiokafka.producer").setLevel(logging.WARNING)
-logging.getLogger("kafka").setLevel(logging.WARNING)
-
 from app.config import settings
 from app.routes import jobs, health, notifications, auth
+
+log = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -29,19 +25,18 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"✗ PostgreSQL connection failed: {e}")
 
-    # Start Kafka producer
-    from app.kafka.producer import start_producer, stop_producer
+    # Verify Redis / Celery broker is reachable
     try:
-        await start_producer()
-        print("✓ Kafka producer started")
+        import redis as redis_lib
+        r = redis_lib.from_url(settings.celery_broker_url, socket_timeout=3)
+        r.ping()
+        print("✓ Redis broker reachable")
     except Exception as e:
-        print(f"✗ Kafka producer failed: {e}")
+        print(f"✗ Redis broker unreachable: {e}")
 
     yield
 
-    # Shutdown
     print("Shutting down API service...")
-    await stop_producer()
 
 
 # Create FastAPI app

@@ -15,8 +15,9 @@ class Settings(BaseSettings):
     # Database
     database_url: str = "postgresql://voiceuser:voicepass@localhost:5432/voicesentiment"
 
-    # Kafka
-    kafka_bootstrap_servers: str = "kafka:9092"
+    # Celery / Redis
+    celery_broker_url: str = "redis://redis:6379/0"
+    celery_result_backend: str = "redis://redis:6379/0"
     
     # API Configuration
     api_host: str = "0.0.0.0"
@@ -33,13 +34,6 @@ class Settings(BaseSettings):
     
     # CORS
     cors_origins: str = "*"
-    
-    @property
-    def redis_url(self) -> str:
-        """Construct Redis URL"""
-        if self.redis_password:
-            return f"redis://:{self.redis_password}@{self.redis_host}:{self.redis_port}/{self.redis_db}"
-        return f"redis://{self.redis_host}:{self.redis_port}/{self.redis_db}"
     
     @property
     def allowed_extensions(self) -> list[str]:

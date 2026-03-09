@@ -1,16 +1,47 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PlusCircle, Clock } from 'lucide-react';
-import { useGetJobsQuery } from '../../data/api/jobsApi';
+import { useGetJobsQuery, jobsApi } from '../../data/api/jobsApi';
+import { useAppSelector, useAppDispatch } from '../../application/hooks';
 import { Button } from '../components/Button';
 import { Card, CardContent } from '../components/Card';
 import styles from './Dashboard.module.css';
 
 export const Dashboard: React.FC = () => {
-    const { data: jobs, isLoading, error } = useGetJobsQuery(undefined, {
-        pollingInterval: 5000, // Poll every 5s to keep list fresh
-    });
+    const { data: jobs, isLoading, error } = useGetJobsQuery();
+    const { token } = useAppSelector(state => state.auth);
+    const dispatch = useAppDispatch();
     const navigate = useNavigate();
+
+    useEffect(() => {
+        if (!token) return;
+
+        // Open SSE connection for batched user-level notifications
+        const eventSource = new EventSource(
+            `http://localhost:8000/api/v1/jobs/stream?token=${token}`
+        );
+
+        eventSource.onmessage = (event) => {
+            try {
+                const data = JSON.parse(event.data);
+                if (data.events) {
+                    console.log(`Received batch of ${data.events.length} job updates`);
+                    // Invalidate jobs list cache to trigger a single refetch
+                    dispatch(jobsApi.util.invalidateTags(['Jobs']));
+                }
+            } catch (err) {
+                console.error("Failed to parse batch SSE data", err);
+            }
+        };
+
+        eventSource.onerror = () => {
+            console.error("Dashboard SSE stream error, reconnecting...");
+        };
+
+        return () => {
+            eventSource.close();
+        };
+    }, [token, dispatch]);
 
     const formatDate = (dateString: string) => {
         const date = new Date(dateString);
@@ -20,7 +51,24 @@ export const Dashboard: React.FC = () => {
     };
 
     if (isLoading) return <div>Loading jobs...</div>;
-    if (error) return <div>Error loading jobs. Please try refreshing.</div>;
+    if (error) {
+        let errMsg = "Unknown error";
+        if ('status' in error) {
+            errMsg = `API Error ${error.status}: ${JSON.stringify(error.data)}`;
+        } else if ('message' in error) {
+            errMsg = `Network Error: ${error.message}`;
+        }
+        return (
+            <div style={{ padding: '2rem', color: 'red', maxWidth: '600px', margin: '0 auto' }}>
+                <h3>Error loading jobs</h3>
+                <pre style={{ background: '#f8d7da', padding: '1rem', borderRadius: '4px', whiteSpace: 'pre-wrap' }}>
+                    {errMsg}
+                </pre>
+                <p>Please try refreshing or check your connection.</p>
+                <Button onClick={() => window.location.reload()} style={{ marginTop: '1rem' }}>Refresh</Button>
+            </div>
+        );
+    }
 
     return (
         <div className={styles.container}>

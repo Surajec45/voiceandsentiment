@@ -11,7 +11,7 @@ from app.auth.utils import hash_password, verify_password, create_access_token
 from app.db.models import User
 from app.db.session import get_db
 
-router = APIRouter(prefix="/auth", tags=["auth"])
+router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
 
 class RegisterRequest(BaseModel):

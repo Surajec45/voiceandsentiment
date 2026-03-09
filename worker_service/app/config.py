@@ -7,11 +7,11 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", case_sensitive=False)
     
     # API Service Configuration
-    api_webhook_url: str = "http://api_service:8000/api/v1/jobs"
-    
+    api_webhook_url: str = "http://api:8000/api/v1/jobs"
 
-    # Kafka Configuration
-    kafka_bootstrap_servers: str = "kafka:9092"
+    # Celery / Redis
+    celery_broker_url: str = "redis://redis:6379/0"
+    celery_result_backend: str = "redis://redis:6379/0"
     
     # Job Configuration
     result_ttl: int = 86400  # 24 hours
@@ -56,15 +56,6 @@ class Settings(BaseSettings):
     
     # Monitoring
     prometheus_port: int = 9090
-    
-    @property
-    def redis_url(self) -> str:
-        """Construct Redis URL with properly encoded password"""
-        from urllib.parse import quote
-        if self.redis_password:
-            encoded_password = quote(self.redis_password, safe='')
-            return f"redis://:{encoded_password}@{self.redis_host}:{self.redis_port}/{self.redis_db}"
-        return f"redis://{self.redis_host}:{self.redis_port}/{self.redis_db}"
 
 
 # Global settings instance

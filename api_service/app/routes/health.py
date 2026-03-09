@@ -7,9 +7,9 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health", response_model=HealthResponse)
 async def health_check() -> HealthResponse:
-    """Health check — verifies PostgreSQL and Kafka connectivity."""
+    """Health check — verifies PostgreSQL and Redis connectivity."""
     db_ok = False
-    kafka_ok = False
+    redis_ok = False
 
     # Check PostgreSQL
     try:
@@ -21,15 +21,18 @@ async def health_check() -> HealthResponse:
     except Exception:
         pass
 
-    # Check Kafka producer is alive
+    # Check Redis broker is reachable
     try:
-        from app.kafka.producer import _producer
-        kafka_ok = _producer is not None and _producer._sender is not None
+        import redis as redis_lib
+        from app.config import settings
+        r = redis_lib.from_url(settings.celery_broker_url, socket_timeout=2)
+        r.ping()
+        redis_ok = True
     except Exception:
         pass
 
     return HealthResponse(
-        status="healthy" if (db_ok and kafka_ok) else "degraded",
+        status="healthy" if (db_ok and redis_ok) else "degraded",
         db_connected=db_ok,
-        kafka_connected=kafka_ok,
+        redis_connected=redis_ok,
     )

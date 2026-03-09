@@ -13,17 +13,17 @@ interface JobListItem {
 export const jobsApi = apiSlice.injectEndpoints({
     endpoints: (builder) => ({
         getJobs: builder.query<JobListItem[], void>({
-            query: () => '/jobs',
+            query: () => 'jobs',
             // Simple cache invalidation for the list when a new job is created
             providesTags: ['Jobs'],
         }),
         getJob: builder.query<Job, string>({
-            query: (jobId) => `/jobs/${jobId}`,
+            query: (jobId) => `jobs/${jobId}`,
             providesTags: (_result, _error, id) => [{ type: 'Job', id }],
         }),
         processAudio: builder.mutation<{ job_id: string; status: string; message: string }, FormData>({
             query: (formData) => ({
-                url: '/process-audio',
+                url: 'process-audio',
                 method: 'POST',
                 body: formData,
             }),

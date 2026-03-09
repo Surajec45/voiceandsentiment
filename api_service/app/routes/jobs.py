@@ -1,4 +1,4 @@
-"""Job submission and status endpoints — Kafka for dispatch, PostgreSQL for storage"""
+"""Job submission and status endpoints — Celery+Redis for dispatch, PostgreSQL for storage"""
 from fastapi import APIRouter, UploadFile, File, HTTPException, Form, Depends
 from typing import Optional
 import uuid
@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from app.db.models import Job, JobType, JobStatus, User
 from app.db.session import get_db
-from app.kafka.producer import publish_job
+from app.celery_app import celery_app
 from app.config import settings
 from app.auth.dependencies import get_current_user
 
@@ -69,9 +69,12 @@ async def submit_transcription_job(
     db.add(job)
     await db.flush()
 
-    # Publish to Kafka voice.jobs topic
+    # Enqueue Celery task
     try:
-        await publish_job(job_id, "transcription", {"file_path": str(file_path), "language": language})
+        celery_app.send_task(
+            "app.tasks.transcription_tasks.transcribe_audio",
+            kwargs={"job_id": job_id, "file_path": str(file_path), "language": language},
+        )
     except Exception as e:
         if file_path.exists():
             os.remove(file_path)
@@ -121,14 +124,18 @@ async def submit_audio_processing_job(
     db.add(job)
     await db.flush()
 
-    # Publish to Kafka voice.jobs topic
+    # Enqueue Celery task
     try:
         task_list = [t.strip().lower() for t in tasks.split(",")]
-        await publish_job(job_id, "audio_processing", {
-            "file_path": str(file_path),
-            "language": language,
-            "tasks": task_list
-        })
+        celery_app.send_task(
+            "app.tasks.audio_processing_tasks.process_audio",
+            kwargs={
+                "job_id": job_id,
+                "file_path": str(file_path),
+                "language": language,
+                "tasks": task_list,
+            },
+        )
     except Exception as e:
         if file_path.exists():
             os.remove(file_path)
@@ -161,9 +168,12 @@ async def submit_sentiment_job(
     db.add(job)
     await db.flush()
 
-    # Publish to Kafka voice.jobs topic
+    # Enqueue Celery task
     try:
-        await publish_job(job_id, "sentiment", {"text": text})
+        celery_app.send_task(
+            "app.tasks.sentiment_tasks.analyze_sentiment",
+            kwargs={"job_id": job_id, "text": text},
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to queue job: {e}")
 

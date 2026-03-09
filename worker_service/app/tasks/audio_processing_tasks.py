@@ -1,11 +1,18 @@
-"""Unified audio processing task called by Kafka consumer"""
+"""Unified audio processing Celery task"""
 import os
+from app.celery_app import celery_app
 from app.services.whisper_service import get_whisper_service
 from app.services.sentiment_service import get_sentiment_service
 from app.notifications import publish_job_completion, publish_job_update
 
 
-def process_audio(job_id: str, file_path: str, language: str = None, tasks: list = None):
+@celery_app.task(
+    bind=True,
+    name="app.tasks.audio_processing_tasks.process_audio",
+    max_retries=2,
+    default_retry_delay=10,
+)
+def process_audio(self, job_id: str, file_path: str, language: str = None, tasks: list = None):
     """Process unified audio job (transcription and/or sentiment) and report result."""
     if tasks is None:
         tasks = ["transcribe"]

@@ -1,10 +1,17 @@
-"""Transcription task — plain function called by Kafka consumer"""
+"""Transcription Celery task"""
 import os
+from app.celery_app import celery_app
 from app.services.whisper_service import get_whisper_service
 from app.notifications import publish_job_completion, publish_job_update
 
 
-def transcribe_audio(job_id: str, file_path: str, language: str = None):
+@celery_app.task(
+    bind=True,
+    name="app.tasks.transcription_tasks.transcribe_audio",
+    max_retries=2,
+    default_retry_delay=10,
+)
+def transcribe_audio(self, job_id: str, file_path: str, language: str = None):
     """Process audio transcription and report result via webhook."""
     try:
         publish_job_update(job_id, "processing")

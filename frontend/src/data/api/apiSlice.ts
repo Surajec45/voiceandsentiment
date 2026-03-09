@@ -5,7 +5,7 @@ import type { RootState } from '../../application/store';
 export const apiSlice = createApi({
     reducerPath: 'api', // Mount point in Redux store
     baseQuery: fetchBaseQuery({
-        baseUrl: 'http://localhost:8000',
+        baseUrl: 'http://localhost:8000/api/v1',
         prepareHeaders: (headers, { getState }) => {
             // Automatically attach the Bearer token to all requests if it exists
             const token = (getState() as RootState).auth.token;

@@ -5,14 +5,14 @@ export const authApi = apiSlice.injectEndpoints({
     endpoints: (builder) => ({
         login: builder.mutation<AuthResponse, FormData>({
             query: (credentials) => ({
-                url: '/auth/login',
+                url: 'auth/login',
                 method: 'POST',
                 body: credentials,
             }),
         }),
         register: builder.mutation<any, { username: string; password: string }>({
             query: (userData) => ({
-                url: '/auth/register',
+                url: 'auth/register',
                 method: 'POST',
                 body: userData,
             }),
