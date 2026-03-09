@@ -15,24 +15,26 @@ Production ML platform for audio transcription and sentiment analysis, built wit
   - Pre-trained RoBERTa model
 
 - **Production Architecture**
-  - Async job queue with Redis + RQ
-  - Separate API and worker services
+  - Async job queue with Celery + Redis
+  - PostgreSQL for persistent job/user storage
+  - Server-Sent Events (SSE) for real-time batched client updates
+  - Separate API and Worker services
   - One model instance per GPU
-  - Prometheus metrics and monitoring
   - Graceful degradation under load
 
 ## Architecture
 
 ```
-Client → API Service → Redis Queue → RQ Workers → ML Inference
-                         ↓
-                   Job Status/Results
+Client (React/Vite) → API Service (FastAPI) → Celery Queue (Redis) → ML Worker
+           ↑                                                               ↓
+           └────────────── SSE Stream (Batched Updates) ──────── Webhook Callback
 ```
 
 **Services:**
-- **API Service**: FastAPI with Gunicorn workers (HTTP endpoints)
-- **Worker Service**: RQ workers with GPU inference (transcription + sentiment)
-- **Redis**: Message queue and result storage
+- **API Service**: FastAPI with user authentication and event streaming
+- **Worker Service**: Celery workers with GPU inference (transcription + sentiment)
+- **Redis**: Message broker and Celery result backend
+- **PostgreSQL**: Relational database for user accounts and historical job data
 
 ## Quick Start
 
@@ -51,39 +53,40 @@ sudo apt-get install redis
 redis-server
 ```
 
-### 2. Setup API Service
+### 2. Setup Services using Docker (Recommended)
+
+The easiest way to run the entire stack (API, UI, Celery Workers, Postgres, Redis) is using Docker Compose:
 
 ```bash
-cd api_service
-cp .env.example .env
-pip install -r requirements.txt
+docker-compose up --build
 ```
+This will start:
+- **Frontend UI**: `http://localhost:5173`
+- **FastAPI Backend**: `http://localhost:8000`
+- **Postgres/Redis/Workers** in the background.
 
-### 3. Setup Worker Service
+### 3. Manual Setup (Local Development)
 
-```bash
-cd worker_service
-cp .env.example .env
-pip install -r requirements.txt
-```
+**Terminal 1 - Redis & Postgres:**
+(Ensure generic instances are running locally or use docker subset)
 
-### 4. Run Services
-
-**Terminal 1 - Redis:**
-```bash
-redis-server
-```
-
-**Terminal 2 - Worker:**
+**Terminal 2 - Celery Worker:**
 ```bash
 cd worker_service
-python worker.py
+celery -A app.celery_app worker --loglevel=info -P solo
 ```
 
-**Terminal 3 - API:**
+**Terminal 3 - FastAPI:**
 ```bash
 cd api_service
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+**Terminal 4 - Frontend Development:**
+```bash
+cd frontend
+npm install
+npm run dev
 ```
 
 ## Usage
@@ -151,16 +154,12 @@ gunicorn app.main:app \
   --bind 0.0.0.0:8000
 ```
 
-### Multiple RQ Workers
+### Multiple Celery Workers
 
 ```bash
-# Terminal 1 - Transcription worker
 cd worker_service
-python worker.py
-
-# Terminal 2 - Another worker
-cd worker_service
-python worker.py
+# Start a worker with 4 concurrent processes
+celery -A app.celery_app worker --concurrency=4 --loglevel=info
 ```
 
 ## Configuration
