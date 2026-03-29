@@ -17,11 +17,12 @@ class Settings(BaseSettings):
     result_ttl: int = 86400  # 24 hours
     
     # Whisper Configuration
-    whisper_model_size: str = "base"
-    whisper_device: str = "cuda"
-    whisper_compute_type: str = "float16"
+    whisper_model_size: str = "medium"
+    whisper_device: str = "cpu"
+    whisper_compute_type: str = "float32"
     whisper_beam_size: int = 1
     whisper_language: str = ""  # Empty means auto-detect
+    whisper_task: str = "translate"  # "transcribe" or "translate"
     
     # Encoder Quantization
     encoder_quantization: str = "int8"
@@ -32,8 +33,8 @@ class Settings(BaseSettings):
     vad_min_silence_duration_ms: int = 100
     
     # Audio Processing
-    chunk_length_seconds: int = 10
-    chunk_overlap_seconds: int = 1
+    chunk_length_seconds: int = 30
+    chunk_overlap_seconds: int = 2
     target_sample_rate: int = 16000
     
     # Batching Configuration

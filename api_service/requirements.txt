@@ -13,3 +13,13 @@ sqlalchemy==2.0.25
 asyncpg==0.29.0
 psycopg2-binary==2.9.9
 alembic==1.13.1
+opentelemetry-api==1.22.0
+opentelemetry-sdk==1.22.0
+opentelemetry-exporter-otlp-proto-grpc==1.22.0
+# Auto-Instrumentation for your specific stack
+opentelemetry-instrumentation-fastapi==0.43b0
+opentelemetry-instrumentation-celery==0.43b0
+opentelemetry-instrumentation-redis==0.43b0
+opentelemetry-instrumentation-sqlalchemy==0.43b0
+opentelemetry-instrumentation-asyncpg==0.43b0
+opentelemetry-instrumentation-logging==0.43b0

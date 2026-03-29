@@ -23,13 +23,24 @@ export const JobDetail: React.FC = () => {
 
         // Open SSE connection for real-time updates
         const eventSource = new EventSource(
-            `http://localhost:8000/jobs/${jobId}/stream?token=${token}`
+            `${window.location.protocol}//${window.location.hostname}:8000/api/v1/jobs/${jobId}/stream?token=${token}`
         );
 
         eventSource.onmessage = (event) => {
             try {
                 const updatedJob = JSON.parse(event.data);
-                setLiveJob(updatedJob);
+                if (updatedJob.status === 'connected') return;
+
+                console.log(`Job update received: ${updatedJob.status}`);
+                setLiveJob((prev) => {
+                    const base = prev || initialJob;
+                    if (!base) return updatedJob as Job;
+                    return {
+                        ...base,
+                        ...updatedJob
+                    } as Job;
+                });
+
                 if (updatedJob.status === 'completed' || updatedJob.status === 'failed') {
                     eventSource.close();
                 }
@@ -50,7 +61,7 @@ export const JobDetail: React.FC = () => {
     if (isLoading) return <div>Loading job details...</div>;
     if (error || !job) return <div>Error loading job.</div>;
 
-    const isProcessing = job.status === 'queued' || job.status === 'processing';
+    const isProcessing = job.status !== 'completed' && job.status !== 'failed';
 
     const getSentimentBadgeClass = (label: string) => {
         const l = label.toLowerCase();
@@ -80,7 +91,9 @@ export const JobDetail: React.FC = () => {
                     <CardContent>
                         <div className={styles.loader}>
                             <Loader2 size={48} className={styles.spinner} />
-                            <h3 className={styles.statusText}>{job.status}...</h3>
+                            <h3 className={styles.statusText}>
+                                {job.status === 'queued' ? 'Queued' : 'Processing'}...
+                            </h3>
                             <p>We are analyzing your audio. This page will update automatically when finished.</p>
                         </div>
                     </CardContent>

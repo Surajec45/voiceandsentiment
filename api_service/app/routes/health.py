@@ -1,20 +1,24 @@
-"""Health check endpoint"""
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from app.models.schemas import HealthResponse
+from app.config import Settings
+from app.dependencies import get_settings, get_engine
+from sqlalchemy.ext.asyncio import AsyncEngine
+import sqlalchemy
 
 router = APIRouter(tags=["health"])
 
 
 @router.get("/health", response_model=HealthResponse)
-async def health_check() -> HealthResponse:
+async def health_check(
+    settings: Settings = Depends(get_settings),
+    engine: AsyncEngine = Depends(get_engine),
+) -> HealthResponse:
     """Health check — verifies PostgreSQL and Redis connectivity."""
     db_ok = False
     redis_ok = False
 
     # Check PostgreSQL
     try:
-        import sqlalchemy
-        from app.db.session import engine
         async with engine.connect() as conn:
             await conn.execute(sqlalchemy.text("SELECT 1"))
         db_ok = True
@@ -24,7 +28,6 @@ async def health_check() -> HealthResponse:
     # Check Redis broker is reachable
     try:
         import redis as redis_lib
-        from app.config import settings
         r = redis_lib.from_url(settings.celery_broker_url, socket_timeout=2)
         r.ping()
         redis_ok = True

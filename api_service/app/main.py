@@ -6,6 +6,17 @@ from contextlib import asynccontextmanager
 
 from app.config import settings
 from app.routes import jobs, health, notifications, auth
+from opentelemetry import trace
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+resource = Resource(attributes={"service.name": "your-service-name"})
+provider = TracerProvider(resource=resource)
+processor = BatchSpanProcessor(OTLPSpanExporter(endpoint="http://localhost:4317", insecure=True))
+provider.add_span_processor(processor)
+trace.set_tracer_provider(provider)
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +57,9 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan
 )
+
+# In your FastAPI app
+FastAPIInstrumentor.instrument_app(app)
 
 # Configure CORS
 origins = settings.cors_origins.split(",") if settings.cors_origins != "*" else ["*"]

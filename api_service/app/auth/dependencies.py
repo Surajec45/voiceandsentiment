@@ -23,11 +23,10 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> str:
 
 async def get_user_from_query(token: str = Query(...)) -> str:
     """Decode JWT token from URL query string (for SSE). Raises 401 if invalid."""
-    credentials_exception = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Invalid or expired token in query parameter.",
-    )
     try:
         return decode_access_token(token)
-    except JWTError:
-        raise credentials_exception
+    except JWTError as e:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Invalid or expired token in query parameter: {str(e)}",
+        )

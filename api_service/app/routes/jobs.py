@@ -8,11 +8,12 @@ from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
+from celery import Celery, signature, chain
 from app.db.models import Job, JobType, JobStatus, User
 from app.db.session import get_db
-from app.celery_app import celery_app
-from app.config import settings
+from app.config import Settings
 from app.auth.dependencies import get_current_user
+from app.dependencies import get_settings, get_celery_app
 
 router = APIRouter(prefix="/api/v1", tags=["jobs"])
 
@@ -34,6 +35,8 @@ async def submit_transcription_job(
     language: Optional[str] = Form(None),
     current_user: str = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    celery: Celery = Depends(get_celery_app),
 ):
     """Submit an audio file for transcription."""
     file_ext = audio_file.filename.split(".")[-1].lower()
@@ -67,14 +70,21 @@ async def submit_transcription_job(
         created_at=datetime.now(timezone.utc),
     )
     db.add(job)
-    await db.flush()
+    await db.commit()  # Ensure row exists before worker starts status updates
 
-    # Enqueue Celery task
+    # Enqueue Celery task chain
     try:
-        celery_app.send_task(
-            "app.tasks.transcription_tasks.transcribe_audio",
-            kwargs={"job_id": job_id, "file_path": str(file_path), "language": language},
+        preprocess_sig = signature(
+            "app.tasks.preprocessing_tasks.preprocess_audio",
+            args=[job_id, str(file_path)],
+            kwargs={"language": language},
         )
+        transcribe_sig = signature(
+            "app.tasks.transcription_tasks.transcribe_audio"
+        )
+        
+        workflow = chain(preprocess_sig, transcribe_sig)
+        workflow.apply_async()
     except Exception as e:
         if file_path.exists():
             os.remove(file_path)
@@ -90,6 +100,8 @@ async def submit_audio_processing_job(
     tasks: str = Form("transcribe"),
     current_user: str = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    celery: Celery = Depends(get_celery_app),
 ):
     """Submit an audio file for processing (transcription and/or sentiment)."""
     file_ext = audio_file.filename.split(".")[-1].lower()
@@ -122,20 +134,42 @@ async def submit_audio_processing_job(
         created_at=datetime.now(timezone.utc),
     )
     db.add(job)
-    await db.flush()
+    await db.commit()
 
-    # Enqueue Celery task
+    # Enqueue Celery task chain
     try:
-        task_list = [t.strip().lower() for t in tasks.split(",")]
-        celery_app.send_task(
-            "app.tasks.audio_processing_tasks.process_audio",
-            kwargs={
-                "job_id": job_id,
-                "file_path": str(file_path),
-                "language": language,
-                "tasks": task_list,
-            },
+        # 1. Preprocessing (VAD, normalization)
+        preprocess_sig = signature(
+            "app.tasks.preprocessing_tasks.preprocess_audio",
+            args=[job_id, str(file_path)],
+            kwargs={"language": language}
         )
+        
+        # 2. Transcription
+        transcribe_sig = signature(
+            "app.tasks.transcription_tasks.transcribe_audio",
+            # args will be appended from preprocess_audio result
+        )
+        
+        task_list = [t.strip().lower() for t in tasks.split(",")]
+        
+        if "sentiment" in task_list:
+            # 3. Sentiment Analysis
+            sentiment_sig = signature(
+                "app.tasks.sentiment_tasks.analyze_sentiment",
+                # args will be appended from transcribe_audio result
+                kwargs={"job_id": job_id}
+            )
+            workflow = chain(preprocess_sig, transcribe_sig, sentiment_sig)
+            workflow.apply_async()
+        else:
+            # Chain: Preprocess -> Transcribe
+            workflow = chain(preprocess_sig, transcribe_sig)
+            # We need to pass job_id to transcribe_sig if not using sentiment_sig
+            # so it can publish completion. Let's fix transcribed_sig to handle it.
+            # Actually, transcribe_sig in chain will receive result from preprocess_sig.
+            workflow.apply_async()
+            
     except Exception as e:
         if file_path.exists():
             os.remove(file_path)
@@ -149,6 +183,7 @@ async def submit_sentiment_job(
     request: dict,
     current_user: str = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    celery: Celery = Depends(get_celery_app),
 ):
     """Submit text for sentiment analysis."""
     text = request.get("text", "")
@@ -166,14 +201,16 @@ async def submit_sentiment_job(
         created_at=datetime.now(timezone.utc),
     )
     db.add(job)
-    await db.flush()
+    await db.commit()
 
     # Enqueue Celery task
     try:
-        celery_app.send_task(
+        sentiment_sig = signature(
             "app.tasks.sentiment_tasks.analyze_sentiment",
-            kwargs={"job_id": job_id, "text": text},
+            args=[text],
+            kwargs={"job_id": job_id},
         )
+        sentiment_sig.apply_async()
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to queue job: {e}")
 

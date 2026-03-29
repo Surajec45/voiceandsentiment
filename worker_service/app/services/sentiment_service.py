@@ -5,7 +5,6 @@ import torch
 
 from app.config import settings
 
-
 class SentimentService:
     """Sentiment analysis service with batch inference"""
     
@@ -23,6 +22,26 @@ class SentimentService:
         )
         
         print("✓ Sentiment model ready")
+        
+        # Mapping for cardiffnlp/twitter-roberta-base-sentiment
+        # 0 -> Negative, 1 -> Neutral, 2 -> Positive
+        self.label_mapping = {
+            "LABEL_0": "negative",
+            "LABEL_1": "neutral",
+            "LABEL_2": "positive",
+            # Fallbacks for other common models
+            "POS": "positive",
+            "NEG": "negative",
+            "NEU": "neutral",
+            "POSITIVE": "positive",
+            "NEGATIVE": "negative",
+            "NEUTRAL": "neutral"
+        }
+    
+    def _map_label(self, raw_label: str) -> str:
+        """Map model-specific labels to generic sentiment labels"""
+        label_upper = raw_label.upper()
+        return self.label_mapping.get(label_upper, raw_label.lower())
     
     def analyze(self, text: str) -> Dict:
         """
@@ -48,7 +67,7 @@ class SentimentService:
         result = self.pipeline(text)[0]
         
         return {
-            "label": result["label"].lower(),
+            "label": self._map_label(result["label"]),
             "score": float(result["score"])
         }
     
@@ -77,7 +96,7 @@ class SentimentService:
         
         return [
             {
-                "label": r["label"].lower(),
+                "label": self._map_label(r["label"]),
                 "score": float(r["score"])
             }
             for r in results

@@ -10,7 +10,7 @@ def _post_callback(job_id: str, payload: dict) -> None:
     try:
         r = requests.post(url, json=payload, timeout=5)
         if r.status_code != 200:
-            print(f"[WEBHOOK] {job_id} → {r.status_code}: {r.text[:200]}")
+            print(f"[WEBHOOK ERROR] {job_id} → Status {r.status_code}: {r.text}")
     except requests.exceptions.Timeout:
         print(f"[WEBHOOK TIMEOUT] {job_id}")
     except requests.exceptions.ConnectionError:

@@ -8,18 +8,20 @@ from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from app.notifications import notification_manager, user_notification_manager
+from app.notifications.notifications import SSENotificationManager, BatchingSSEManager
 from app.db.models import Job, JobStatus
 from app.db.session import get_db
 from app.auth.dependencies import get_current_user, get_user_from_query
+from app.dependencies import get_notification_manager, get_user_notification_manager
 
 router = APIRouter(prefix="/api/v1", tags=["notifications"])
 
 
-@router.get("/jobs/stream")
+@router.get("/notifications/user-stream")
 async def stream_user_notifications(
     current_user: str = Depends(get_user_from_query),
     db: AsyncSession = Depends(get_db),
+    user_notifications: BatchingSSEManager = Depends(get_user_notification_manager),
 ):
     """
     User-scoped SSE endpoint. Returns batched completions for the currently logged-in user.
@@ -30,10 +32,10 @@ async def stream_user_notifications(
     user = result.scalar_one_or_none()
     
     if not user:
-        raise HTTPException(status_code=401, detail="User not found")
+        raise HTTPException(status_code=401, detail=f"User {current_user} not found")
 
     return StreamingResponse(
-        user_notification_manager.subscribe(str(user.id)),
+        user_notifications.subscribe(str(user.id)),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
     )
@@ -44,6 +46,7 @@ async def stream_job_notifications(
     job_id: str,
     current_user: str = Depends(get_user_from_query),
     db: AsyncSession = Depends(get_db),
+    notifications: SSENotificationManager = Depends(get_notification_manager),
 ):
     """
     SSE endpoint — client receives real-time notification when job completes.
@@ -76,7 +79,7 @@ async def stream_job_notifications(
         )
 
     return StreamingResponse(
-        notification_manager.subscribe(job_id),
+        notifications.subscribe(job_id),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
     )
@@ -87,6 +90,8 @@ async def job_completion_webhook(
     job_id: str,
     notification: dict,
     db: AsyncSession = Depends(get_db),
+    notifications: SSENotificationManager = Depends(get_notification_manager),
+    user_notifications: BatchingSSEManager = Depends(get_user_notification_manager),
 ):
     """
     Internal webhook called by worker when a job finishes.
@@ -122,14 +127,14 @@ async def job_completion_webhook(
     await db.flush()
 
     # Notify SSE clients listening to this specific job
-    await notification_manager.notify(job_id, {
+    await notifications.notify(job_id, {
         "status": status_str,
         "result": job.result,
         "error": job.error,
     })
 
     # Notify SSE clients listening to the user's batch stream
-    user_notification_manager.notify(str(job.user_id), {
+    user_notifications.notify(str(job.user_id), {
         "job_id": job_id,
         "status": status_str,
     })

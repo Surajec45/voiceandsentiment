@@ -18,16 +18,22 @@ export const Dashboard: React.FC = () => {
 
         // Open SSE connection for batched user-level notifications
         const eventSource = new EventSource(
-            `http://localhost:8000/api/v1/jobs/stream?token=${token}`
+            `${window.location.protocol}//${window.location.hostname}:8000/api/v1/notifications/user-stream?token=${token}`
         );
 
         eventSource.onmessage = (event) => {
             try {
                 const data = JSON.parse(event.data);
                 if (data.events) {
-                    console.log(`Received batch of ${data.events.length} job updates`);
-                    // Invalidate jobs list cache to trigger a single refetch
+                    // Invalidate jobs list cache
                     dispatch(jobsApi.util.invalidateTags(['Jobs']));
+
+                    // ALSO invalidate specific jobs that were in the batch!
+                    data.events.forEach((evt: any) => {
+                        if (evt.job_id) {
+                            dispatch(jobsApi.util.invalidateTags([{ type: 'Job', id: evt.job_id }]));
+                        }
+                    });
                 }
             } catch (err) {
                 console.error("Failed to parse batch SSE data", err);

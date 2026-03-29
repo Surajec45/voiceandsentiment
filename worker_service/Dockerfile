@@ -33,4 +33,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
     CMD python -c "import torch; import faster_whisper; import transformers" || exit 1
 
 # Run Celery worker (pre-loads ML models then starts consuming from Redis)
-CMD ["python", "worker.py"]
+
+
+# To this:
+CMD ["opentelemetry-instrument", "python", "worker.py"]

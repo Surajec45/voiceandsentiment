@@ -1,7 +1,13 @@
 version: '3.8'
 
+# 1. Define reusable OTel configuration
+x-otel-config: &otel_config
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://infra-otel-collector-1:4317"
+  OTEL_EXPORTER_OTLP_INSECURE: "true"
+  PYTHONUNBUFFERED: "1"
+
 services:
-  # PostgreSQL for user accounts and job results
+  # PostgreSQL
   postgres:
     image: postgres:16-alpine
     container_name: voicesentiment-postgres
@@ -21,7 +27,7 @@ services:
     networks:
       - voicesentiment-network
 
-  # Redis — Celery broker + result backend
+  # Redis
   redis:
     image: redis:7-alpine
     container_name: voicesentiment-redis
@@ -43,54 +49,72 @@ services:
       context: ./api_service
       dockerfile: Dockerfile
     container_name: voicesentiment-api
+    command: opentelemetry-instrument uvicorn main:app --host 0.0.0.0 --port 8000
     ports:
-      - "8000:8000"
+      - "8000:8000" # Confirmed: RCA Engine is now on 8001, so this is safe!
     environment:
-      - LOG_LEVEL=INFO
-      - JWT_SECRET_KEY=change-this-in-production-use-a-long-random-string
-      - DATABASE_URL=postgresql://voiceuser:voicepass@postgres:5432/voicesentiment
-      - CELERY_BROKER_URL=redis://redis:6379/0
-      - CELERY_RESULT_BACKEND=redis://redis:6379/0
-    volumes:
-      - ./api_service:/app
-      - upload_data:/app/uploads
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      <<: *otel_config
+      OTEL_SERVICE_NAME: voicesentiment-api
+      LOG_LEVEL: INFO
+      DATABASE_URL: postgresql://voiceuser:voicepass@postgres:5432/voicesentiment
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
     networks:
       - voicesentiment-network
-    restart: unless-stopped
 
-  # Worker Service (can scale with --scale worker=N)
-  worker:
+  # Worker Service - ML (Whisper)
+  worker-ml:
     build:
       context: ./worker_service
       dockerfile: Dockerfile
+    command: opentelemetry-instrument python worker.py -Q transcription -c 1 -P solo --prefetch-multiplier 1
     environment:
-      - LOG_LEVEL=INFO
-      - WHISPER_MODEL_SIZE=base
-      - WHISPER_DEVICE=cpu
-      - WHISPER_COMPUTE_TYPE=int8
-      - CELERY_BROKER_URL=redis://redis:6379/0
-      - CELERY_RESULT_BACKEND=redis://redis:6379/0
-      - API_WEBHOOK_URL=http://api:8000/api/v1/jobs
-    volumes:
-      - ./worker_service:/app
-      - upload_data:/app/uploads
-      - model_cache:/app/.cache
-    depends_on:
-      redis:
-        condition: service_healthy
+      <<: *otel_config
+      OTEL_SERVICE_NAME: voicesentiment-worker-ml
+      WHISPER_MODEL_SIZE: medium
+      WHISPER_DEVICE: cpu
+      CELERY_BROKER_URL: redis://redis:6379/0
     networks:
       - voicesentiment-network
-    restart: unless-stopped
-    deploy:
-      resources:
-        limits:
-          cpus: '2'
-          memory: 4G
+
+  # Worker Service - Preprocessing
+  worker-preprocessing:
+    build:
+      context: ./worker_service
+      dockerfile: Dockerfile
+    command: opentelemetry-instrument python worker.py -Q preprocessing -c 4 --prefetch-multiplier 4
+    environment:
+      <<: *otel_config
+      OTEL_SERVICE_NAME: voicesentiment-worker-preprocessing
+      CELERY_BROKER_URL: redis://redis:6379/0
+    networks:
+      - voicesentiment-network
+
+  # Worker Service - DB Operations
+  worker-db:
+    build:
+      context: ./worker_service
+      dockerfile: Dockerfile
+    command: opentelemetry-instrument python worker.py -Q db_ops -c 2 --prefetch-multiplier 10
+    environment:
+      <<: *otel_config
+      OTEL_SERVICE_NAME: voicesentiment-worker-db
+      CELERY_BROKER_URL: redis://redis:6379/0
+    networks:
+      - voicesentiment-network
+
+  # Worker Service - Default
+  worker-default:
+    build:
+      context: ./worker_service
+      dockerfile: Dockerfile
+    command: opentelemetry-instrument python worker.py -Q celery -c 2 --prefetch-multiplier 4
+    environment:
+      <<: *otel_config
+      OTEL_SERVICE_NAME: voicesentiment-worker-default
+      CELERY_BROKER_URL: redis://redis:6379/0
+    networks:
+      - voicesentiment-network
 
   # Frontend Service
   frontend:
@@ -116,7 +140,7 @@ services:
 
 networks:
   voicesentiment-network:
-    driver: bridge
+    external: true
 
 volumes:
   upload_data:
