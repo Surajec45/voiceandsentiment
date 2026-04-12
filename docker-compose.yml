@@ -49,7 +49,7 @@ services:
       context: ./api_service
       dockerfile: Dockerfile
     container_name: voicesentiment-api
-    command: opentelemetry-instrument uvicorn main:app --host 0.0.0.0 --port 8000
+    command: opentelemetry-instrument uvicorn app.main:app --host 0.0.0.0 --port 8000
     ports:
       - "8000:8000" # Confirmed: RCA Engine is now on 8001, so this is safe!
     environment:
